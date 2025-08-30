@@ -1,0 +1,125 @@
+name: Claude PR Review
+
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        description: 'Pull Request number to review'
+        required: true
+        type: string
+      model:
+        description: 'Claude model to use'
+        required: false
+        type: string
+        default: 'claude-opus-4-1-20250805'
+      runner:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'self-hosted'
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: true
+      CLAUDE_APP_ID:
+        required: true
+      CLAUDE_APP_PRIVATE_KEY:
+        required: true
+
+jobs:
+  review:
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+      actions: read
+      checks: write
+    steps:
+      - name: Validate PR
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr_number = '${{ inputs.pr_number }}';
+            
+            try {
+              const { data: pr } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: parseInt(pr_number)
+              });
+
+              if (pr.state !== 'open') {
+                core.setFailed(`PR #${pr_number} is not open (current state: ${pr.state})`);
+                return;
+              }
+
+              console.log(`✅ Found open PR #${pr_number}: ${pr.title}`);
+              core.setOutput('pr_number', pr_number);
+              core.setOutput('pr_head_ref', pr.head.ref);
+              core.setOutput('pr_head_sha', pr.head.sha);
+
+            } catch (error) {
+              core.setFailed(`PR #${pr_number} not found: ${error.message}`);
+            }
+
+      - name: Generate GitHub App Token
+        id: generate_token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.CLAUDE_APP_ID }}
+          private-key: ${{ secrets.CLAUDE_APP_PRIVATE_KEY }}
+
+      - name: Checkout PR
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ format('refs/pull/{0}/head', steps.pr.outputs.pr_number) }}
+          token: ${{ steps.generate_token.outputs.token }}
+
+      - name: Post starting comment
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ steps.generate_token.outputs.token }}
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: ${{ steps.pr.outputs.pr_number }},
+              body: '🤖 Starting Claude review... This may take a few minutes.'
+            });
+
+      - name: Claude PR Review
+        uses: anthropics/claude-code-action@beta
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ steps.generate_token.outputs.token }}
+          model: ${{ inputs.model }}
+          direct_prompt: |
+            Please review pull request #${{ steps.pr.outputs.pr_number }} and provide comprehensive feedback.
+
+            Focus on:
+            - Code quality and best practices
+            - Potential bugs or issues
+            - Performance considerations
+            - Security implications
+            - Test coverage
+            - Documentation updates if needed
+
+            Provide constructive feedback with specific suggestions for improvement.
+          allowed_tools: "Read,Grep,Glob,LS,Bash(make test*),Bash(npm test*),Bash(pytest*),Bash(ruff*),Bash(mypy*)"
+
+      - name: Post error comment on failure
+        if: failure() && steps.pr.outputs.pr_number
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ steps.generate_token.outputs.token }}
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: ${{ steps.pr.outputs.pr_number }},
+              body: '❌ Claude review failed. Check the [workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for details.'
+            });

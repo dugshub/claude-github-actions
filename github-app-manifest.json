@@ -1,0 +1,30 @@
+{
+  "name": "Claude Code Automation",
+  "description": "GitHub App for Claude Code automation on self-hosted runners",
+  "url": "https://github.com/YOUR_USERNAME/claude-github-actions",
+  "hook_attributes": {
+    "active": false
+  },
+  "public": false,
+  "default_permissions": {
+    "actions": "read",
+    "contents": "write",
+    "issues": "write",
+    "pull_requests": "write",
+    "metadata": "read",
+    "checks": "write",
+    "statuses": "write",
+    "repository_projects": "read",
+    "organization_projects": "read"
+  },
+  "default_events": [
+    "issues",
+    "issue_comment",
+    "pull_request",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "push",
+    "create",
+    "delete"
+  ]
+}
